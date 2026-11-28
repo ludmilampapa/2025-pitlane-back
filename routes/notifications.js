@@ -4,10 +4,15 @@ const prisma = require('../lib/prisma');
 
 /**
  * GET /notifications
- * Returns live inbox notifications for the authenticated user:
+ * Returns live inbox notifications for the authenticated user (last 60 minutes):
  *  - Active group voting sessions (proposal_phase / voting_phase)
  *  - Pending weekly menu change proposals in the user's groups
  *  - Pending group invitations for the user
+ *  - Newly unlocked badges for the user
+ *  - Newly created group challenges in the user's groups
+ *  - Recently logged consumptions (individual or in the user's groups)
+ *  - Newly created meals by the user
+ *  - Newly created foods by the user
  */
 router.get('/', async (req, res) => {
   try {
@@ -24,7 +29,16 @@ router.get('/', async (req, res) => {
     const now = new Date();
     const oneHourAgo = new Date(now.getTime() - 60 * 60 * 1000);
 
-    const [activeVotes, pendingMenuProposals, pendingInvitations] = await Promise.all([
+    const [
+      activeVotes,
+      pendingMenuProposals,
+      pendingInvitations,
+      unlockedBadges,
+      recentChallenges,
+      recentConsumptions,
+      recentMeals,
+      recentFoods,
+    ] = await Promise.all([
       groupIds.length > 0
         ? prisma.votingSession.findMany({
             where: {
@@ -78,6 +92,90 @@ router.get('/', async (req, res) => {
         include: {
           group: { select: { GroupID: true, name: true } },
           invitedBy: { select: { id: true, username: true } },
+        },
+        orderBy: { createdAt: 'desc' },
+        take: 15,
+      }),
+
+      prisma.userBadge.findMany({
+        where: {
+          profileId: userId,
+          isCompleted: true,
+          earnedAt: { gte: oneHourAgo },
+        },
+        include: {
+          badge: {
+            select: {
+              BadgeID: true,
+              name: true,
+              description: true,
+              badgeType: true,
+            },
+          },
+        },
+        orderBy: { earnedAt: 'desc' },
+        take: 15,
+      }),
+
+      groupIds.length > 0
+        ? prisma.groupChallenge.findMany({
+            where: {
+              groupId: { in: groupIds },
+              isActive: true,
+              createdAt: { gte: oneHourAgo },
+            },
+            include: {
+              group: { select: { GroupID: true, name: true } },
+              createdBy: { select: { id: true, username: true } },
+            },
+            orderBy: { createdAt: 'desc' },
+            take: 15,
+          })
+        : Promise.resolve([]),
+
+      prisma.consumption.findMany({
+        where: {
+          isActive: true,
+          recordedAt: { gte: oneHourAgo },
+          OR: [
+            { profileId: userId },
+            ...(groupIds.length > 0 ? [{ groupId: { in: groupIds } }] : []),
+          ],
+        },
+        include: {
+          profile: { select: { id: true, username: true } },
+          group: { select: { GroupID: true, name: true } },
+        },
+        orderBy: { recordedAt: 'desc' },
+        take: 15,
+      }),
+
+      prisma.meal.findMany({
+        where: {
+          profileId: userId,
+          createdAt: { gte: oneHourAgo },
+        },
+        select: {
+          MealID: true,
+          name: true,
+          description: true,
+          createdAt: true,
+        },
+        orderBy: { createdAt: 'desc' },
+        take: 15,
+      }),
+
+      prisma.food.findMany({
+        where: {
+          profileId: userId,
+          isActive: true,
+          createdAt: { gte: oneHourAgo },
+        },
+        select: {
+          FoodID: true,
+          name: true,
+          kCal: true,
+          createdAt: true,
         },
         orderBy: { createdAt: 'desc' },
         take: 15,
@@ -158,6 +256,99 @@ router.get('/', async (req, res) => {
       });
     }
 
+    for (const ub of unlockedBadges) {
+      const badgeName = ub.badge?.name || 'New Badge';
+      notifications.push({
+        id: `badge-${ub.UserBadgeID}`,
+        type: 'badge_unlocked',
+        groupName: 'Achievements',
+        title: `Badge unlocked: ${badgeName}`,
+        description: ub.badge?.description || 'You earned a new achievement badge!',
+        href: '/protected/history',
+        createdAt: ub.earnedAt,
+        meta: {
+          badgeId: ub.badgeId,
+          badgeType: ub.badge?.badgeType,
+        },
+      });
+    }
+
+    for (const challenge of recentChallenges) {
+      const groupName = challenge.group?.name || 'your group';
+      const creatorName =
+        challenge.createdById === userId
+          ? 'You'
+          : challenge.createdBy?.username || 'A member';
+      notifications.push({
+        id: `challenge-${challenge.ChallengeID}`,
+        type: 'challenge_created',
+        groupId: challenge.groupId,
+        groupName,
+        title: `New challenge in ${groupName}`,
+        description: `${creatorName} created "${challenge.name}".`,
+        href: `/protected/groups/${challenge.groupId}/challenges`,
+        createdAt: challenge.createdAt,
+        meta: {
+          challengeId: challenge.ChallengeID,
+        },
+      });
+    }
+
+    for (const c of recentConsumptions) {
+      const isGroup = Boolean(c.groupId);
+      const groupName = c.group?.name || (isGroup ? 'Group' : 'Personal');
+      const actor = c.profileId === userId ? 'You' : c.profile?.username || 'A member';
+      const kcalSuffix = c.totalKcal > 0 ? ` (${c.totalKcal} kcal)` : '';
+      notifications.push({
+        id: `consumption-${c.ConsumptionID}`,
+        type: 'consumption_logged',
+        groupId: c.groupId || undefined,
+        groupName,
+        title: isGroup ? `Group consumption in ${groupName}` : 'Consumption logged',
+        description: `${actor} logged "${c.name}"${kcalSuffix}.`,
+        href: isGroup ? `/protected/groups/${c.groupId}/history` : '/protected/history',
+        createdAt: c.recordedAt,
+        meta: {
+          consumptionId: c.ConsumptionID,
+          totalKcal: c.totalKcal,
+          consumptionType: c.type,
+        },
+      });
+    }
+
+    for (const meal of recentMeals) {
+      notifications.push({
+        id: `meal-${meal.MealID}`,
+        type: 'meal_created',
+        groupName: 'Meals',
+        title: `Meal created: ${meal.name}`,
+        description:
+          meal.description || 'Your new meal is now available to log or propose in groups.',
+        href: '/protected/meals',
+        createdAt: meal.createdAt,
+        meta: {
+          mealId: meal.MealID,
+        },
+      });
+    }
+
+    for (const food of recentFoods) {
+      const kcalSuffix = food.kCal > 0 ? ` (${food.kCal} kcal)` : '';
+      notifications.push({
+        id: `food-${food.FoodID}`,
+        type: 'food_created',
+        groupName: 'Foods',
+        title: `Food created: ${food.name}`,
+        description: `Added "${food.name}"${kcalSuffix} to the food catalog.`,
+        href: '/protected/foods',
+        createdAt: food.createdAt,
+        meta: {
+          foodId: food.FoodID,
+          kCal: food.kCal,
+        },
+      });
+    }
+
     notifications.sort(
       (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
     );
@@ -167,6 +358,11 @@ router.get('/', async (req, res) => {
       voting: notifications.filter((n) => n.type === 'voting').length,
       menuProposals: notifications.filter((n) => n.type === 'menu_proposal').length,
       invitations: notifications.filter((n) => n.type === 'group_invitation').length,
+      badges: notifications.filter((n) => n.type === 'badge_unlocked').length,
+      challenges: notifications.filter((n) => n.type === 'challenge_created').length,
+      consumptions: notifications.filter((n) => n.type === 'consumption_logged').length,
+      meals: notifications.filter((n) => n.type === 'meal_created').length,
+      foods: notifications.filter((n) => n.type === 'food_created').length,
     };
 
     return res.json({ notifications, counts });

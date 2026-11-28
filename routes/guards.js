@@ -16,6 +16,7 @@ const {
   requireIntParam,
   requireGroupMember,
   requireSessionMember,
+  requireSessionController,
   requireResourceOwner,
   clampQuery,
   isAdmin,
@@ -144,8 +145,10 @@ voting.delete('/sessions/:sessionId/proposals/:proposalId/vote', bindBody('voter
 voting.post('/sessions/:sessionId/confirm-ready', bindBody('userId'));
 voting.post('/sessions/:sessionId/confirm-votes', bindBody('userId'));
 voting.post('/sessions/:sessionId/create-consumption', bindBody('profileId'));
+voting.post('/sessions/:sessionId/start-voting', requireSessionController('sessionId', { allowIfExpired: true }));
 voting.post('/sessions/:sessionId/force-close', bindBody('userId'));
-voting.post('/sessions/:sessionId/complete', validateBody({ winnerProposalId: int({ min: 1 }) }));
+voting.post('/sessions/:sessionId/complete', requireSessionController('sessionId', { allowIfExpired: true }), validateBody({ winnerProposalId: int({ min: 1 }) }));
+voting.post('/sessions/:sessionId/cleanup', requireSessionController('sessionId', { allowIfFinished: true }));
 
 // ---------------------------------------------------------------- voting history
 const votingHistory = express.Router();
@@ -171,11 +174,46 @@ meals.post('/', bindBody('profileId'), validateBody({ ...mealBody, name: str({ m
 meals.put('/:id', requireResourceOwner('meal'), validateBody(mealBody));
 meals.delete('/:id', requireResourceOwner('meal'));
 
+/** Reject client attempts to set or overwrite server-managed audit timestamps (e.g. createdAt). */
+function rejectServerManagedFields(...fields) {
+  return (req, res, next) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    for (const field of fields) {
+      if (body[field] !== undefined) {
+        return res.status(400).json({ error: `${field} is managed by the server and cannot be provided` });
+      }
+    }
+    return next();
+  };
+}
+
 // ---------------------------------------------------------------- foods
 const foods = express.Router();
 foods.get('/recommended/:profileId', requireSelfParam('profileId'));
-foods.post('/', bindBody('profileId'), validateBody({ name: str({ min: 1, max: 100, required: true }), svgLink: str({ max: 500 }) }), rejectUnsafeUrl('svgLink'));
-foods.put('/:id', requireResourceOwner('food'), validateBody({ name: str({ min: 1, max: 100 }), svgLink: str({ max: 500 }) }), rejectUnsafeUrl('svgLink'));
+foods.post(
+  '/',
+  bindBody('profileId'),
+  rejectServerManagedFields('createdAt'),
+  validateBody({
+    name: str({ min: 1, max: 100, required: true }),
+    svgLink: str({ max: 500 }),
+    preferences: intArray(),
+    dietaryRestrictions: intArray(),
+  }),
+  rejectUnsafeUrl('svgLink')
+);
+foods.put(
+  '/:id',
+  requireResourceOwner('food'),
+  rejectServerManagedFields('createdAt'),
+  validateBody({
+    name: str({ min: 1, max: 100 }),
+    svgLink: str({ max: 500 }),
+    preferences: intArray(),
+    dietaryRestrictions: intArray(),
+  }),
+  rejectUnsafeUrl('svgLink')
+);
 foods.delete('/:id', requireResourceOwner('food'));
 
 // ---------------------------------------------------------------- badges
