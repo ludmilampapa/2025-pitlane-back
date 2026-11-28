@@ -370,6 +370,7 @@ enum BadgeType {
   meal_creation // For creating/uploading meals
   consumption_tracking // For tracking individual consumptions
   social_engagement // For social activities
+  challenge_completed // For completing group challenges
 }
 
 model Badge {
