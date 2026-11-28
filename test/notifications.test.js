@@ -141,6 +141,19 @@ describe('GET /notifications inbox', () => {
       .set('Authorization', makeToken())
       .expect(200);
 
+    // Ensure menuProposal query excludes past-day menu entries (cannot be reviewed anymore)
+    expect(mockPrisma.menuProposal.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          status: 'pending',
+          menuEntry: expect.objectContaining({
+            isActive: true,
+            date: expect.objectContaining({ gte: expect.any(Date) }),
+          }),
+        }),
+      }),
+    );
+
     // Ensure food query filters by authenticated profileId, isActive, and createdAt window
     expect(mockPrisma.food.findMany).toHaveBeenCalledWith(
       expect.objectContaining({

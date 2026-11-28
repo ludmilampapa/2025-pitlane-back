@@ -489,6 +489,10 @@ async function removeGroupMember(groupId, profileId, requesterId) {
     const isGroupAdmin = requesterMember && requesterMember.role === 'admin';
     const isSelf = profileId === requesterId;
 
+    if (profileId === group.createdBy) {
+        throw new Error('Cannot remove the group creator');
+    }
+
     if (!isCreator && !isGroupAdmin && !isSelf) {
         throw new Error('Insufficient permissions to remove member');
     }
@@ -770,6 +774,7 @@ async function getUserDashboardGroups(profileId, limit = 5) {
                     isActive: true
                 },
                 select: {
+                    role: true,
                     profile: {
                         select: {
                             id: true,

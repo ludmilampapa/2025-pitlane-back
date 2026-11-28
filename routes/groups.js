@@ -268,6 +268,10 @@ router.delete('/:id/members/:profileId', async (req, res) => {
         if (error.message === 'Insufficient permissions to remove member') {
             return res.status(403).json({ error: error.message });
         }
+
+        if (error.message === 'Cannot remove the group creator') {
+            return res.status(400).json({ error: error.message });
+        }
         
         res.status(500).json({ 
             error: 'Failed to remove group member',

@@ -25,8 +25,14 @@ function validateConsumptionBody({ name, profileId, groupId, meals, consumedAt }
             ? 'Name, profileId, groupId, and at least one meal are required'
             : 'Name, profileId, and at least one meal are required';
     }
-    if (consumedAt !== undefined && consumedAt !== null && !isValidDateInput(consumedAt)) {
-        return 'Invalid consumedAt date';
+    if (consumedAt !== undefined && consumedAt !== null) {
+        if (!isValidDateInput(consumedAt)) {
+            return 'Invalid consumedAt date';
+        }
+        const parsedDate = new Date(consumedAt);
+        if (parsedDate.getTime() > Date.now() + 60_000) {
+            return 'Cannot log a meal in the future';
+        }
     }
     return null;
 }

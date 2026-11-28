@@ -69,4 +69,38 @@ describe('Consumptions API', () => {
       expect(res.statusCode).toBe(404);
     });
   });
+
+  describe('Future consumption date guard', () => {
+    const tomorrowIso = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+
+    it('rejects POST /consumptions/individual with a future consumedAt date', async () => {
+      const res = await request(app)
+        .post('/consumptions/individual')
+        .set('Authorization', userToken)
+        .send({
+          name: 'Future Lunch',
+          meals: [{ mealId: 1, quantity: 1 }],
+          consumedAt: tomorrowIso,
+        });
+      expect(res.statusCode).toBe(400);
+      expect(res.body.error).toMatch(/future/i);
+      expect(consumptionsLib.createIndividualConsumption).not.toHaveBeenCalled();
+    });
+
+    it('rejects POST /consumptions/group with a future consumedAt date', async () => {
+      prisma.group.findFirst.mockResolvedValue({ createdBy: USER_ID, members: [{ role: 'admin' }] });
+      const res = await request(app)
+        .post('/consumptions/group')
+        .set('Authorization', userToken)
+        .send({
+          name: 'Future Dinner',
+          groupId: 1,
+          meals: [{ mealId: 1, quantity: 1 }],
+          consumedAt: tomorrowIso,
+        });
+      expect(res.statusCode).toBe(400);
+      expect(res.body.error).toMatch(/future/i);
+      expect(consumptionsLib.createGroupConsumption).not.toHaveBeenCalled();
+    });
+  });
 });

@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const prisma = require('../lib/prisma');
+const { argentinaDateToUtcMidnight, getArgentinaYMD } = require('../lib/timezone');
 
 /**
  * GET /notifications
@@ -28,6 +29,7 @@ router.get('/', async (req, res) => {
     const groupIds = memberships.map((m) => m.groupId);
     const now = new Date();
     const oneHourAgo = new Date(now.getTime() - 60 * 60 * 1000);
+    const todayStartUtc = argentinaDateToUtcMidnight(getArgentinaYMD(now));
 
     const [
       activeVotes,
@@ -63,6 +65,7 @@ router.get('/', async (req, res) => {
               menuEntry: {
                 groupId: { in: groupIds },
                 isActive: true,
+                date: { gte: todayStartUtc },
               },
             },
             include: {
