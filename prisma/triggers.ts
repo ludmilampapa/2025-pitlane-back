@@ -88,11 +88,11 @@ async function main() {
     execute procedure public.handle_username_update();
   `;
 
-  console.log("✅ Finished creating functions and triggers.");
+  console.log("Finished creating functions and triggers.");
   process.exit();
 }
 
 main().catch((err) => {
-  console.error("❌ Error:", err);
+  console.error("Error creating triggers:", err);
   process.exit(1);
 });

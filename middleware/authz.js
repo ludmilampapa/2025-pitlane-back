@@ -152,6 +152,59 @@ function requireSessionMember(name = 'sessionId') {
   };
 }
 
+/**
+ * Only the voting session initiator or a group admin may advance/finalize/cleanup a session early.
+ * Regular group members are still allowed once the phase timer has expired (allowIfExpired)
+ * or once the session has already completed/cancelled (allowIfFinished).
+ */
+function requireSessionController(name = 'sessionId', { allowIfExpired = false, allowIfFinished = false } = {}) {
+  return async (req, res, next) => {
+    const raw = req.params[name];
+    if (!INT_RE.test(String(raw))) return badRequest(res, 'Invalid session id');
+    const session = await prisma.votingSession.findUnique({
+      where: { VotingSessionID: parseInt(raw, 10) },
+      select: {
+        groupId: true,
+        initiatorId: true,
+        status: true,
+        proposalEndsAt: true,
+        votingEndsAt: true,
+      },
+    });
+    if (!session) return res.status(404).json({ error: 'Voting session not found' });
+
+    const sub = actorId(req);
+    const access = await getGroupAccess(session.groupId, sub);
+    if (!access.exists) return res.status(404).json({ error: 'Group not found' });
+    if (!access.isMember) return deny(res, 'You are not a member of this group');
+
+    if (session.initiatorId === sub || access.isGroupAdmin) {
+      return next();
+    }
+
+    if (allowIfExpired) {
+      const nowMs = Date.now();
+      const expiredProposal =
+        session.status === 'proposal_phase' &&
+        session.proposalEndsAt &&
+        nowMs >= new Date(session.proposalEndsAt).getTime();
+      const expiredVoting =
+        session.status === 'voting_phase' &&
+        session.votingEndsAt &&
+        nowMs >= new Date(session.votingEndsAt).getTime();
+      if (expiredProposal || expiredVoting) {
+        return next();
+      }
+    }
+
+    if (allowIfFinished && ['completed', 'cancelled'].includes(session.status)) {
+      return next();
+    }
+
+    return deny(res, 'Only the session host or group admins can perform this action');
+  };
+}
+
 /** Only the creator (profileId) of a Food / Meal, or a site admin, may modify or delete it. */
 function requireResourceOwner(model) {
   const lookups = {
@@ -195,6 +248,7 @@ module.exports = {
   requireIntParam,
   requireGroupMember,
   requireSessionMember,
+  requireSessionController,
   requireResourceOwner,
   clampQuery,
 };

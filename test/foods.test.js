@@ -59,4 +59,39 @@ describe('Foods API', () => {
     expect(res.statusCode).toBe(200);
     expect(Array.isArray(res.body)).toBe(true);
   });
+
+  it('POST /foods rejects client-supplied createdAt and creates food cleanly otherwise', async () => {
+    const forged = await request(app)
+      .post('/foods')
+      .set('Authorization', userToken)
+      .send({ name: 'Oats', kCal: 150, createdAt: '2020-01-01T00:00:00Z' });
+    expect(forged.statusCode).toBe(400);
+    expect(forged.body.error).toMatch(/createdAt/i);
+    expect(foodsLib.createFood).not.toHaveBeenCalled();
+
+    foodsLib.createFood.mockResolvedValue({
+      FoodID: 10,
+      name: 'Oats',
+      kCal: 150,
+      profileId: USER_ID,
+      createdAt: new Date().toISOString(),
+    });
+    const ok = await request(app)
+      .post('/foods')
+      .set('Authorization', userToken)
+      .send({ name: 'Oats', kCal: 150, preferences: [1], dietaryRestrictions: [2] });
+    expect(ok.statusCode).toBe(201);
+    expect(ok.body.createdAt).toBeDefined();
+  });
+
+  it('PUT /foods/:id rejects client-supplied createdAt', async () => {
+    prisma.food.findUnique.mockResolvedValue({ profileId: USER_ID });
+    const res = await request(app)
+      .put('/foods/10')
+      .set('Authorization', userToken)
+      .send({ name: 'Rolled Oats', createdAt: '2020-01-01T00:00:00Z' });
+    expect(res.statusCode).toBe(400);
+    expect(res.body.error).toMatch(/createdAt/i);
+    expect(foodsLib.updateFood).not.toHaveBeenCalled();
+  });
 });

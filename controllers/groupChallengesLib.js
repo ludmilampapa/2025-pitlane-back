@@ -118,6 +118,10 @@ async function createChallenge(groupId, profileId, data) {
   const startDate = dayStart(data.startDate);
   const endDate = dayStart(data.endDate);
   if (endDate < startDate) throw new Error('INVALID_CHALLENGE_DATES');
+  const todayYMD = getArgentinaYMD(new Date());
+  if (startDate.toISOString().slice(0, 10) < todayYMD) {
+    throw new Error('PAST_CHALLENGE_DATE');
+  }
   const pausedFoods = normalizePausedFoods(data.pausedFoods);
   const targetPercentage = normalizeTargetPercentage(data.targetPercentage);
   const resolvedRuleText =
@@ -167,6 +171,14 @@ async function updateChallenge(challengeId, profileId, data) {
   const startDate = data.startDate ? dayStart(data.startDate) : challenge.startDate;
   const endDate = data.endDate ? dayStart(data.endDate) : challenge.endDate;
   if (endDate < startDate) throw new Error('INVALID_CHALLENGE_DATES');
+  const todayYMD = getArgentinaYMD(new Date());
+  const existingStartYMD = dayStart(challenge.startDate).toISOString().slice(0, 10);
+  const nextStartYMD = startDate.toISOString().slice(0, 10);
+  const nextEndYMD = endDate.toISOString().slice(0, 10);
+  if (nextEndYMD < todayYMD) throw new Error('PAST_CHALLENGE_DATE');
+  if (nextStartYMD !== existingStartYMD && nextStartYMD < todayYMD) {
+    throw new Error('PAST_CHALLENGE_DATE');
+  }
   const nextPausedFoods = data.pausedFoods !== undefined ? normalizePausedFoods(data.pausedFoods) : challenge.pausedFoods;
   const nextName = data.name?.trim() || challenge.name;
   const nextDescription = data.description !== undefined ? (data.description?.trim() || null) : challenge.description;
@@ -540,6 +552,16 @@ function normalizeMenuMoment(moment) {
   return normalized;
 }
 
+function assertNotPastMenuDate(dateValue) {
+  const parsed = dayStart(dateValue);
+  const targetYMD = parsed.toISOString().slice(0, 10);
+  const todayYMD = getArgentinaYMD(new Date());
+  if (targetYMD < todayYMD) {
+    throw new Error('PAST_MENU_DATE');
+  }
+  return parsed;
+}
+
 async function createMenuEntry(groupId, requesterId, data) {
   await requireAdmin(groupId, requesterId);
   if (!data.date || !data.moment) throw new Error('INVALID_MENU_DATA');
@@ -547,11 +569,11 @@ async function createMenuEntry(groupId, requesterId, data) {
   if (!data.mealId) throw new Error('INVALID_MENU_MEAL');
   const parsedMealId = parseInt(data.mealId);
   if (!Number.isInteger(parsedMealId) || parsedMealId <= 0) throw new Error('INVALID_MENU_MEAL');
+  const parsedDate = assertNotPastMenuDate(data.date);
   const meal = await prisma.meal.findUnique({ where: { MealID: parsedMealId } });
   if (!meal) throw new Error('MEAL_NOT_FOUND');
 
   const parsedGroupId = parseInt(groupId);
-  const parsedDate = dayStart(data.date);
 
   return prisma.groupMenuEntry.upsert({
     where: {
@@ -583,6 +605,8 @@ async function updateMenuEntry(entryId, requesterId, data) {
   const entry = await prisma.groupMenuEntry.findUnique({ where: { MenuEntryID: parseInt(entryId) } });
   if (!entry) throw new Error('MENU_ENTRY_NOT_FOUND');
   await requireAdmin(entry.groupId, requesterId);
+  assertNotPastMenuDate(entry.date);
+  const nextDate = data.date ? assertNotPastMenuDate(data.date) : entry.date;
   let nextMealId = entry.mealId;
   if (data.mealId !== undefined) {
     const parsedMealId = parseInt(data.mealId);
@@ -594,7 +618,7 @@ async function updateMenuEntry(entryId, requesterId, data) {
   return prisma.groupMenuEntry.update({
     where: { MenuEntryID: entry.MenuEntryID },
     data: {
-      date: data.date ? dayStart(data.date) : entry.date,
+      date: nextDate,
       moment: data.moment ? normalizeMenuMoment(data.moment) : entry.moment,
       mealId: nextMealId,
       customMeal: null,
@@ -606,6 +630,7 @@ async function deleteMenuEntry(entryId, requesterId) {
   const entry = await prisma.groupMenuEntry.findUnique({ where: { MenuEntryID: parseInt(entryId) } });
   if (!entry) throw new Error('MENU_ENTRY_NOT_FOUND');
   await requireAdmin(entry.groupId, requesterId);
+  assertNotPastMenuDate(entry.date);
   return prisma.groupMenuEntry.update({ where: { MenuEntryID: entry.MenuEntryID }, data: { isActive: false } });
 }
 
@@ -624,6 +649,7 @@ async function createProposal(entryId, requesterId, data) {
   const entry = await prisma.groupMenuEntry.findUnique({ where: { MenuEntryID: parseInt(entryId) } });
   if (!entry) throw new Error('MENU_ENTRY_NOT_FOUND');
   await requireMember(entry.groupId, requesterId);
+  assertNotPastMenuDate(entry.date);
   if (!data.proposedMealId) throw new Error('INVALID_PROPOSAL');
   const parsedMealId = parseInt(data.proposedMealId);
   if (!Number.isInteger(parsedMealId) || parsedMealId <= 0) throw new Error('INVALID_PROPOSAL');
@@ -645,6 +671,7 @@ async function respondProposal(proposalId, requesterId, status) {
   if (!proposal) throw new Error('PROPOSAL_NOT_FOUND');
   if (!['accepted', 'rejected'].includes(status)) throw new Error('INVALID_PROPOSAL_STATUS');
   await requireAdmin(proposal.menuEntry.groupId, requesterId);
+  assertNotPastMenuDate(proposal.menuEntry.date);
   if (proposal.status !== 'pending') throw new Error('PROPOSAL_ALREADY_RESOLVED');
   const result = await prisma.$transaction(async (tx) => {
     const updated = await tx.menuProposal.update({

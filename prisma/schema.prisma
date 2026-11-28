@@ -57,6 +57,7 @@ model Food {
   svgLink             String // link to the SVG file
   kCal                Int                  @default(0) @db.Integer
   isActive            Boolean              @default(true) // for soft deletion
+  createdAt           DateTime             @default(now())
   profileId           String               @db.Uuid // admin by default, or user's UUID for custom foods
   profile             Profile              @relation("profile_food", fields: [profileId], references: [id], onDelete: Cascade)
   dietaryRestrictions DietaryRestriction[] @relation("food_dietaryrestriction")

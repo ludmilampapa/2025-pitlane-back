@@ -459,14 +459,187 @@ async function undoVote(votingSessionId, mealProposalId, voterId) {
 }
 
 /**
+ * Filter active dietary restrictions (excluding the universal "For Everyone" id = 0).
+ */
+function getActiveRestrictions(restrictions = []) {
+    return (restrictions || []).filter(
+        (r) =>
+            r &&
+            r.DietaryRestrictionID !== 0 &&
+            !(r.name && r.name.toLowerCase().includes('everyone'))
+    );
+}
+
+/**
+ * Deterministic tie-breaker for voting sessions when multiple proposals share the top vote count.
+ * Priority order:
+ *   1. Dietary restrictions compatibility (restriction ALWAYS outranks preference):
+ *      a) Fully compatible with ALL active dietary restrictions of the group.
+ *      b) Highest number of restricted group members satisfied.
+ *   2. Group preferences compatibility:
+ *      a) Highest number of distinct group members with at least one matching preference.
+ *      b) Highest total preference matches across all group members.
+ *   3. First proposal loaded (earliest proposedAt, then lowest MealProposalID).
+ */
+function resolveTieBreaker(tiedProposals, memberProfiles = []) {
+    if (!Array.isArray(tiedProposals) || tiedProposals.length === 0) {
+        return { winnerProposal: null, tieBreakerReason: null };
+    }
+    if (tiedProposals.length === 1) {
+        return { winnerProposal: tiedProposals[0], tieBreakerReason: null };
+    }
+
+    // Deduplicate group member profiles
+    const profilesMap = new Map();
+    for (const profile of memberProfiles || []) {
+        if (profile && profile.id && !profilesMap.has(profile.id)) {
+            profilesMap.set(profile.id, profile);
+        }
+    }
+    const members = Array.from(profilesMap.values());
+
+    // Union of all active dietary restrictions across the group
+    const allRestrictionsMap = new Map();
+    for (const member of members) {
+        for (const r of getActiveRestrictions(member.DietaryRestriction)) {
+            if (!allRestrictionsMap.has(r.DietaryRestrictionID)) {
+                allRestrictionsMap.set(r.DietaryRestrictionID, r);
+            }
+        }
+    }
+    const allGroupRestrictions = Array.from(allRestrictionsMap.values());
+
+    const scored = tiedProposals.map((proposal) => {
+        const meal = proposal.meal;
+
+        // 1. Dietary restrictions score (strict priority over preferences)
+        const fullyCompatibleWithGroup = isMealCompatible(meal, allGroupRestrictions) ? 1 : 0;
+        let compatibleRestrictedMembers = 0;
+        for (const member of members) {
+            const memberRestrictions = getActiveRestrictions(member.DietaryRestriction);
+            if (memberRestrictions.length > 0 && isMealCompatible(meal, memberRestrictions)) {
+                compatibleRestrictedMembers += 1;
+            }
+        }
+
+        // 2. Group preferences score (collect PreferenceIDs across all foods in the meal)
+        const mealPrefIds = new Set();
+        for (const mf of meal?.mealFoods || []) {
+            for (const pref of mf?.food?.preferences || []) {
+                const prefId = typeof pref === 'number' ? pref : pref?.PreferenceID;
+                if (typeof prefId === 'number') mealPrefIds.add(prefId);
+            }
+        }
+
+        let membersWithPreferenceMatch = 0;
+        let totalPreferenceHits = 0;
+        for (const member of members) {
+            let memberHits = 0;
+            for (const pref of member.Preference || []) {
+                const prefId = typeof pref === 'number' ? pref : pref?.PreferenceID;
+                if (typeof prefId === 'number' && mealPrefIds.has(prefId)) {
+                    memberHits += 1;
+                }
+            }
+            if (memberHits > 0) {
+                membersWithPreferenceMatch += 1;
+                totalPreferenceHits += memberHits;
+            }
+        }
+
+        const proposedAtMs = proposal.proposedAt ? new Date(proposal.proposedAt).getTime() : Number.MAX_SAFE_INTEGER;
+
+        return {
+            proposal,
+            fullyCompatibleWithGroup,
+            compatibleRestrictedMembers,
+            membersWithPreferenceMatch,
+            totalPreferenceHits,
+            proposedAtMs: Number.isFinite(proposedAtMs) ? proposedAtMs : Number.MAX_SAFE_INTEGER,
+            proposalId: proposal.MealProposalID ?? Number.MAX_SAFE_INTEGER
+        };
+    });
+
+    scored.sort((a, b) => {
+        // 1a. Full compatibility with all group dietary restrictions
+        if (b.fullyCompatibleWithGroup !== a.fullyCompatibleWithGroup) {
+            return b.fullyCompatibleWithGroup - a.fullyCompatibleWithGroup;
+        }
+        // 1b. Number of restricted members satisfied
+        if (b.compatibleRestrictedMembers !== a.compatibleRestrictedMembers) {
+            return b.compatibleRestrictedMembers - a.compatibleRestrictedMembers;
+        }
+        // 2a. Number of distinct group members with a matching preference
+        if (b.membersWithPreferenceMatch !== a.membersWithPreferenceMatch) {
+            return b.membersWithPreferenceMatch - a.membersWithPreferenceMatch;
+        }
+        // 2b. Total preference matches across the group
+        if (b.totalPreferenceHits !== a.totalPreferenceHits) {
+            return b.totalPreferenceHits - a.totalPreferenceHits;
+        }
+        // 3. First proposal loaded (oldest proposedAt, then lowest MealProposalID)
+        if (a.proposedAtMs !== b.proposedAtMs) {
+            return a.proposedAtMs - b.proposedAtMs;
+        }
+        return a.proposalId - b.proposalId;
+    });
+
+    const first = scored[0];
+    const second = scored[1];
+
+    let tieBreakerReason = 'first_proposed';
+    if (
+        first.fullyCompatibleWithGroup !== second.fullyCompatibleWithGroup ||
+        first.compatibleRestrictedMembers !== second.compatibleRestrictedMembers
+    ) {
+        tieBreakerReason = 'dietary_restrictions';
+    } else if (
+        first.membersWithPreferenceMatch !== second.membersWithPreferenceMatch ||
+        first.totalPreferenceHits !== second.totalPreferenceHits
+    ) {
+        tieBreakerReason = 'group_preferences';
+    }
+
+    return {
+        winnerProposal: first.proposal,
+        tieBreakerReason
+    };
+}
+
+/**
  * Complete voting session and determine winner
  */
 async function completeVotingSession(votingSessionId, forcedWinnerProposalId = null) {
     const votingSession = await prisma.votingSession.findUnique({
         where: { VotingSessionID: parseInt(votingSessionId) },
         include: {
+            group: {
+                include: {
+                    creator: {
+                        include: {
+                            Preference: true,
+                            DietaryRestriction: true
+                        }
+                    },
+                    members: {
+                        where: { isActive: true },
+                        include: {
+                            profile: {
+                                include: {
+                                    Preference: true,
+                                    DietaryRestriction: true
+                                }
+                            }
+                        }
+                    }
+                }
+            },
             proposals: {
                 where: { isActive: true },
+                orderBy: [
+                    { proposedAt: 'asc' },
+                    { MealProposalID: 'asc' }
+                ],
                 include: {
                     meal: {
                         include: {
@@ -478,7 +651,12 @@ async function completeVotingSession(votingSessionId, forcedWinnerProposalId = n
                             },
                             mealFoods: {
                                 include: {
-                                    food: true
+                                    food: {
+                                        include: {
+                                            dietaryRestrictions: true,
+                                            preferences: true
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -509,14 +687,26 @@ async function completeVotingSession(votingSessionId, forcedWinnerProposalId = n
         throw new Error('Selected winning proposal does not belong to this voting session');
     }
 
-    // Otherwise find the maximum vote count; on a tie, randomly draw among tied top proposals
+    // Collect active group member profiles (including group creator as fallback)
+    const memberProfiles = (votingSession.group?.members || [])
+        .map((m) => m.profile)
+        .filter(Boolean);
+    if (votingSession.group?.creator && !memberProfiles.some((p) => p.id === votingSession.group.creator.id)) {
+        memberProfiles.push(votingSession.group.creator);
+    }
+
+    // Find top-voted proposals; on a tie, resolve deterministically:
+    // 1) Dietary restrictions compatibility (above preferences)
+    // 2) Group preferences compatibility
+    // 3) First proposal loaded
     const maxVotes = Math.max(...votingSession.proposals.map((p) => p.voteCount || 0));
     const tiedTopProposals = votingSession.proposals.filter((p) => (p.voteCount || 0) === maxVotes);
     const tieBreakerUsed = !forcedProposal && tiedTopProposals.length > 1;
-    const winnerProposal =
-        forcedProposal ||
-        tiedTopProposals[Math.floor(Math.random() * tiedTopProposals.length)] ||
-        votingSession.proposals[0];
+    const tieResult = tieBreakerUsed
+        ? resolveTieBreaker(tiedTopProposals, memberProfiles)
+        : { winnerProposal: tiedTopProposals[0] || votingSession.proposals[0], tieBreakerReason: null };
+    const winnerProposal = forcedProposal || tieResult.winnerProposal;
+    const tieBreakerReason = forcedProposal ? null : tieResult.tieBreakerReason;
 
     // Calculate total votes
     const totalVotes = await prisma.vote.count({
@@ -597,12 +787,17 @@ async function completeVotingSession(votingSessionId, forcedWinnerProposalId = n
     }, 5000); // Clean up after 5 seconds
 
     return {
-        session: completedSession,
+        session: {
+            ...completedSession,
+            tieBreakerUsed,
+            tieBreakerReason
+        },
         winnerProposal,
         winnerUserId,
         winnerBadges,
         totalVotes,
         tieBreakerUsed,
+        tieBreakerReason,
         tiedCount: tiedTopProposals.length
     };
 }
@@ -1420,5 +1615,6 @@ module.exports = {
     confirmReadyForVoting,
     confirmVotes,
     cleanupVotingSession,
-    getConfirmationStatus
+    getConfirmationStatus,
+    resolveTieBreaker
 };
