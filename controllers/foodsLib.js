@@ -279,7 +279,7 @@ async function createFood({ name, svgLink, kCal = 0, preferences = [], dietaryRe
 }
 
 // Update a food by id
-async function updateFood(id, { name, svgLink, kCal, preferences = [], dietaryRestrictions = [] }) {
+async function updateFood(id, { name, svgLink, kCal, preferences = [], dietaryRestrictions = [], hasNoRestrictions = false }) {
     const foodId = parseInt(id);
     if (isNaN(foodId)) {
         throw new Error(`Invalid FoodID: ${id}`);
@@ -290,14 +290,32 @@ async function updateFood(id, { name, svgLink, kCal, preferences = [], dietaryRe
         throw new Error('kCal cannot be less than 0');
     }
 
+    let finalRestrictions = Array.isArray(dietaryRestrictions)
+        ? dietaryRestrictions.filter((rid) => rid !== 0 && rid !== null && rid !== undefined)
+        : [];
+
+    if (hasNoRestrictions) {
+        const existingFood = name ? null : await prisma.food.findUnique({ where: { FoodID: foodId }, select: { name: true } });
+        const effectiveName = name || existingFood?.name || '';
+        const allCatalogRestrictions = await prisma.dietaryRestriction.findMany();
+        finalRestrictions = allCatalogRestrictions
+            .filter(
+                (r) =>
+                    r.DietaryRestrictionID !== 0 &&
+                    !r.name.toLowerCase().includes('everyone') &&
+                    !violatesRestrictionByName(effectiveName, r.name)
+            )
+            .map((r) => r.DietaryRestrictionID);
+    }
+
     return prisma.food.update({
         where: { FoodID: foodId },
         data: {
-            name,
-            svgLink,
+            ...(name !== undefined && { name }),
+            ...(svgLink !== undefined && { svgLink }),
             ...(kCal !== undefined && { kCal }),
             preferences: { set: preferences.map(pid => ({ PreferenceID: pid })) },
-            dietaryRestrictions: { set: dietaryRestrictions.map(rid => ({ DietaryRestrictionID: rid })) }
+            dietaryRestrictions: { set: finalRestrictions.map(rid => ({ DietaryRestrictionID: rid })) }
         },
         include: { dietaryRestrictions: true, preferences: true, profile: true }
     });

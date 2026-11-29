@@ -104,10 +104,17 @@ function validateFoodFields({ name, kCal }, { partial = false } = {}) {
 // PUT /foods/:id - update a food by id
 router.put('/:id', async (req, res) => {
     try {
-        const { name, svgLink, kCal, preferences, dietaryRestrictions } = req.body;
+        const { name, svgLink, kCal, preferences, dietaryRestrictions, hasNoRestrictions } = req.body;
         const validationError = validateFoodFields({ name, kCal }, { partial: true });
         if (validationError) return res.status(400).json({ error: validationError });
-        const updatedFood = await foodsController.updateFood(req.params.id, { name: name?.trim(), svgLink, kCal, preferences, dietaryRestrictions });
+        const updatedFood = await foodsController.updateFood(req.params.id, {
+            name: name?.trim(),
+            svgLink,
+            kCal: kCal !== undefined ? Number(kCal) : undefined,
+            preferences,
+            dietaryRestrictions,
+            hasNoRestrictions,
+        });
         if (!updatedFood) return res.status(404).json({ error: 'Food not found' });
         res.json(updatedFood);
     } catch (err) {
