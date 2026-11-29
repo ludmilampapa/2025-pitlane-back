@@ -94,4 +94,37 @@ describe('Foods API', () => {
     expect(res.body.error).toMatch(/createdAt/i);
     expect(foodsLib.updateFood).not.toHaveBeenCalled();
   });
+
+  it('PUT /foods/:id accepts uploaded data:image icon and hasNoRestrictions while rejecting unsafe URLs', async () => {
+    prisma.food.findUnique.mockResolvedValue({ profileId: USER_ID });
+
+    const unsafe = await request(app)
+      .put('/foods/10')
+      .set('Authorization', userToken)
+      .send({ name: 'Cola', kCal: 150, svgLink: 'javascript:alert(1)' });
+    expect(unsafe.statusCode).toBe(400);
+    expect(foodsLib.updateFood).not.toHaveBeenCalled();
+
+    const dataUri = `data:image/webp;base64,${'A'.repeat(1200)}`;
+    foodsLib.updateFood.mockResolvedValue({
+      FoodID: 10,
+      name: 'Cola',
+      kCal: 150,
+      svgLink: dataUri,
+    });
+    const ok = await request(app)
+      .put('/foods/10')
+      .set('Authorization', userToken)
+      .send({ name: 'Cola', kCal: 150, svgLink: dataUri, hasNoRestrictions: true, dietaryRestrictions: [] });
+    expect(ok.statusCode).toBe(200);
+    expect(foodsLib.updateFood).toHaveBeenCalledWith(
+      '10',
+      expect.objectContaining({
+        name: 'Cola',
+        kCal: 150,
+        svgLink: dataUri,
+        hasNoRestrictions: true,
+      })
+    );
+  });
 });

@@ -48,7 +48,8 @@ class BadgesLibrary {
   static async getUserBadgeProgress(profileId) {
     try {
       const allBadges = await prisma.badge.findMany({
-        where: { isActive: true }
+        where: { isActive: true },
+        orderBy: { BadgeID: 'asc' }
       });
 
       const userBadges = await prisma.userBadge.findMany({
@@ -58,11 +59,12 @@ class BadgesLibrary {
 
       const badgeProgress = allBadges.map(badge => {
         const userBadge = userBadges.find(ub => ub.badgeId === badge.BadgeID);
+        const isCompleted = userBadge ? userBadge.isCompleted : false;
         return {
-          badge,
+          badge: isCompleted ? badge : { ...badge, iconUrl: null },
           progress: userBadge ? userBadge.progress : 0,
           maxProgress: userBadge ? userBadge.maxProgress : 1,
-          isCompleted: userBadge ? userBadge.isCompleted : false,
+          isCompleted,
           earnedAt: userBadge ? userBadge.earnedAt : null
         };
       });

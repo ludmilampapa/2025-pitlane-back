@@ -196,7 +196,7 @@ foods.post(
   rejectServerManagedFields('createdAt'),
   validateBody({
     name: str({ min: 1, max: 100, required: true }),
-    svgLink: str({ max: 500 }),
+    svgLink: str({ max: 60000 }),
     preferences: intArray(),
     dietaryRestrictions: intArray(),
   }),
@@ -208,7 +208,7 @@ foods.put(
   rejectServerManagedFields('createdAt'),
   validateBody({
     name: str({ min: 1, max: 100 }),
-    svgLink: str({ max: 500 }),
+    svgLink: str({ max: 60000 }),
     preferences: intArray(),
     dietaryRestrictions: intArray(),
   }),
