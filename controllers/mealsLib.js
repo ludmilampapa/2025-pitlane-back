@@ -91,7 +91,7 @@ async function getMealById(id) {
     });
 }
 
-async function createMeal(name, description, profileId, mealData) {
+async function createMeal(name, description, profileId, mealData, svgLink = null) {
     console.log('createMeal called with:', { name, profileId, mealData });
     
     // Check if mealData is in the new format (array of objects with foodId and quantity) 
@@ -154,11 +154,15 @@ async function createMeal(name, description, profileId, mealData) {
 
     console.log('Creating meal with mealFoods data:', mealFoodsData);
 
+    const cleanSvgLink =
+        typeof svgLink === 'string' && svgLink.trim() ? svgLink.trim() : null;
+
     return prisma.meal.create({
         data: {
             name,
             description,
             profileId,
+            ...(cleanSvgLink ? { svgLink: cleanSvgLink } : {}),
             mealFoods: {
                 create: mealFoodsData
             }

@@ -188,4 +188,57 @@ describe('GET /notifications inbox', () => {
       foods: 1,
     });
   });
+
+  test('notifies group members when a challenge is updated or removed', async () => {
+    const now = Date.now();
+    const ago = (mins) => new Date(now - mins * 60 * 1000);
+
+    mockPrisma.groupMember.findMany.mockResolvedValue([{ groupId: 7 }]);
+    mockPrisma.votingSession.findMany.mockResolvedValue([]);
+    mockPrisma.menuProposal.findMany.mockResolvedValue([]);
+    mockPrisma.groupInvitation.findMany.mockResolvedValue([]);
+    mockPrisma.userBadge.findMany.mockResolvedValue([]);
+    mockPrisma.consumption.findMany.mockResolvedValue([]);
+    mockPrisma.meal.findMany.mockResolvedValue([]);
+    mockPrisma.food.findMany.mockResolvedValue([]);
+    mockPrisma.groupChallenge.findMany.mockResolvedValue([
+      {
+        ChallengeID: 51,
+        groupId: 7,
+        name: 'Semana sin harinas',
+        isActive: true,
+        targetPercentage: 75,
+        createdById: OTHER_ID,
+        createdAt: ago(180),
+        updatedAt: ago(3),
+        group: { GroupID: 7, name: 'Casa' },
+        createdBy: { id: OTHER_ID, username: 'Ana' },
+      },
+      {
+        ChallengeID: 52,
+        groupId: 7,
+        name: 'Old Challenge',
+        isActive: false,
+        targetPercentage: 100,
+        createdById: OTHER_ID,
+        createdAt: ago(240),
+        updatedAt: ago(1),
+        group: { GroupID: 7, name: 'Casa' },
+        createdBy: { id: OTHER_ID, username: 'Ana' },
+      },
+    ]);
+
+    const res = await request(app)
+      .get('/notifications')
+      .set('Authorization', makeToken())
+      .expect(200);
+
+    expect(res.body.counts.challenges).toBe(2);
+    expect(res.body.notifications.map((n) => n.type)).toEqual([
+      'challenge_deleted',
+      'challenge_updated',
+    ]);
+    expect(res.body.notifications[0].href).toBe('/protected/groups/7/challenges');
+    expect(res.body.notifications[1].href).toBe('/protected/groups/7/challenges?challengeId=51');
+  });
 });

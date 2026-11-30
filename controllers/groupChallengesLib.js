@@ -110,6 +110,25 @@ function computeChallengeOutcome(status, percentage, targetPercentage) {
   return goalReached ? 'goal_reached' : 'in_progress';
 }
 
+function computeChallengeStreak(completedDates, referenceYmd) {
+  const completionSet = new Set(completedDates);
+  let cursor = dayStart(referenceYmd);
+  if (!completionSet.has(cursor.toISOString().slice(0, 10))) {
+    const yesterday = new Date(cursor.getTime() - 86400000);
+    if (completionSet.has(yesterday.toISOString().slice(0, 10))) {
+      cursor = yesterday;
+    } else {
+      return 0;
+    }
+  }
+  let streak = 0;
+  while (completionSet.has(cursor.toISOString().slice(0, 10))) {
+    streak += 1;
+    cursor = new Date(cursor.getTime() - 86400000);
+  }
+  return streak;
+}
+
 async function createChallenge(groupId, profileId, data) {
   await requireAdmin(groupId, profileId);
   if (!data.name?.trim() || !data.startDate || !data.endDate) {
@@ -359,7 +378,12 @@ async function syncChallengeCompletionsForDay(profileId, dateValue = new Date())
         completed,
       },
     });
-    results.push({ challengeId: challenge.ChallengeID, completed: record.completed });
+    results.push({
+      challengeId: challenge.ChallengeID,
+      completed: record.completed,
+      hasLoggedMeal,
+      hasPausedMatch,
+    });
   }
   return results;
 }
@@ -408,9 +432,14 @@ async function getChallengeProgress(challengeId, profileId, clientDate) {
       ? clientDate.trim()
       : getArgentinaYMD(new Date());
   const status = getChallengeLifecycleStatus(challenge, today);
+  let todayPausedFoodLogged = false;
   if (status === 'active' && Array.isArray(challenge.pausedFoods) && challenge.pausedFoods.length > 0) {
     try {
-      await syncChallengeCompletionsForDay(profileId, today);
+      const syncResults = await syncChallengeCompletionsForDay(profileId, today);
+      const currentSync = Array.isArray(syncResults)
+        ? syncResults.find((r) => r.challengeId === challenge.ChallengeID)
+        : null;
+      todayPausedFoodLogged = Boolean(currentSync?.hasPausedMatch);
     } catch (syncError) {
       console.error('Error syncing challenge completion:', syncError);
     }
@@ -421,12 +450,7 @@ async function getChallengeProgress(challengeId, profileId, clientDate) {
   });
   const completedDates = completions.map((completion) => completion.date.toISOString().slice(0, 10));
   const completionSet = new Set(completedDates);
-  let streak = 0;
-  let cursor = dayStart(today);
-  while (completionSet.has(cursor.toISOString().slice(0, 10))) {
-    streak += 1;
-    cursor = new Date(cursor.getTime() - 86400000);
-  }
+  const streak = computeChallengeStreak(completedDates, today);
   const totalDays = daysBetween(challenge.startDate, challenge.endDate);
   const percentage = totalDays ? Math.min(100, Math.round((completions.length * 100) / totalDays)) : 0;
   const targetPercentage = challenge.targetPercentage || 100;
@@ -440,6 +464,7 @@ async function getChallengeProgress(challengeId, profileId, clientDate) {
     completedDays: completions.length,
     completedDates,
     todayCompleted: completionSet.has(today),
+    todayPausedFoodLogged,
     streak,
     totalDays,
     percentage,
@@ -697,6 +722,7 @@ module.exports = {
   getChallengeProgress, getChallengeRanking, listActivePausedChallenges,
   syncChallengeCompletionsForDay, consumptionMatchesPausedFoods,
   normalizeTargetPercentage, getChallengeLifecycleStatus, computeChallengeOutcome,
+  computeChallengeStreak,
   listMenu, createMenuEntry, updateMenuEntry, deleteMenuEntry,
   listProposals, createProposal, respondProposal,
 };
