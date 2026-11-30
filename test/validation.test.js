@@ -237,4 +237,52 @@ describe('HTTP date & field validation', () => {
     expect(computeChallengeOutcome('finished', 75, 75)).toBe('completed');
     expect(computeChallengeOutcome('finished', 70, 75)).toBe('not_completed');
   });
+
+  test('computeChallengeStreak preserves active streak when yesterday was completed and today is still pending', () => {
+    const { computeChallengeStreak } = jest.requireActual('../controllers/groupChallengesLib');
+
+    // Completed yesterday (Sat) and today (Sun) still pending -> streak stays alive at 1
+    expect(computeChallengeStreak(['2026-11-28'], '2026-11-29')).toBe(1);
+    // Completed Fri + Sat, Sun still pending -> streak stays alive at 2
+    expect(computeChallengeStreak(['2026-11-28', '2026-11-27'], '2026-11-29')).toBe(2);
+    // Completed Fri + Sat + Sun -> streak increments to 3
+    expect(computeChallengeStreak(['2026-11-29', '2026-11-28', '2026-11-27'], '2026-11-29')).toBe(3);
+    // Missed yesterday (Sat), today (Sun) completed -> streak resets to 1
+    expect(computeChallengeStreak(['2026-11-29', '2026-11-27'], '2026-11-29')).toBe(1);
+    // Missed both yesterday and today -> streak is 0
+    expect(computeChallengeStreak(['2026-11-27'], '2026-11-29')).toBe(0);
+    expect(computeChallengeStreak([], '2026-11-29')).toBe(0);
+  });
+
+  test('POST /meals rejects unsafe svgLink schemes and forwards valid https svgLink', async () => {
+    const mealsLib = require('../controllers/mealsLib');
+    mealsLib.createMeal.mockResolvedValue({ MealID: 99, name: 'Flan', svgLink: 'https://www.themealdb.com/images/media/meals/flan.jpg' });
+
+    const bad = await request(app)
+      .post('/meals')
+      .set('Authorization', userToken())
+      .send({
+        name: 'Flan',
+        mealFoods: [{ foodId: 1, quantity: 1 }],
+        svgLink: 'javascript:alert(1)',
+      });
+    expect(bad.status).toBe(400);
+
+    const good = await request(app)
+      .post('/meals')
+      .set('Authorization', userToken())
+      .send({
+        name: 'Flan',
+        mealFoods: [{ foodId: 1, quantity: 1 }],
+        svgLink: 'https://www.themealdb.com/images/media/meals/flan.jpg',
+      });
+    expect(good.status).toBe(201);
+    expect(mealsLib.createMeal).toHaveBeenCalledWith(
+      'Flan',
+      undefined,
+      ME,
+      [{ foodId: 1, quantity: 1 }],
+      'https://www.themealdb.com/images/media/meals/flan.jpg'
+    );
+  });
 });

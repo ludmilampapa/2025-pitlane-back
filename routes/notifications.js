@@ -124,14 +124,16 @@ router.get('/', async (req, res) => {
         ? prisma.groupChallenge.findMany({
             where: {
               groupId: { in: groupIds },
-              isActive: true,
-              createdAt: { gte: oneHourAgo },
+              OR: [
+                { isActive: true, createdAt: { gte: oneHourAgo } },
+                { updatedAt: { gte: oneHourAgo } },
+              ],
             },
             include: {
               group: { select: { GroupID: true, name: true } },
               createdBy: { select: { id: true, username: true } },
             },
-            orderBy: { createdAt: 'desc' },
+            orderBy: { updatedAt: 'desc' },
             take: 15,
           })
         : Promise.resolve([]),
@@ -278,23 +280,59 @@ router.get('/', async (req, res) => {
 
     for (const challenge of recentChallenges) {
       const groupName = challenge.group?.name || 'your group';
-      const creatorName =
-        challenge.createdById === userId
-          ? 'You'
-          : challenge.createdBy?.username || 'A member';
-      notifications.push({
-        id: `challenge-${challenge.ChallengeID}`,
-        type: 'challenge_created',
-        groupId: challenge.groupId,
-        groupName,
-        title: `New challenge in ${groupName}`,
-        description: `${creatorName} created "${challenge.name}".`,
-        href: `/protected/groups/${challenge.groupId}/challenges`,
-        createdAt: challenge.createdAt,
-        meta: {
-          challengeId: challenge.ChallengeID,
-        },
-      });
+      const createdMs = new Date(challenge.createdAt).getTime();
+      const updatedMs = challenge.updatedAt ? new Date(challenge.updatedAt).getTime() : createdMs;
+      const isDeleted = challenge.isActive === false;
+      const isUpdated = !isDeleted && Number.isFinite(updatedMs) && Number.isFinite(createdMs) && updatedMs - createdMs > 5000;
+
+      if (isDeleted) {
+        notifications.push({
+          id: `challenge-deleted-${challenge.ChallengeID}-${updatedMs}`,
+          type: 'challenge_deleted',
+          groupId: challenge.groupId,
+          groupName,
+          title: `Challenge removed in ${groupName}`,
+          description: `"${challenge.name}" was removed from ${groupName}.`,
+          href: `/protected/groups/${challenge.groupId}/challenges`,
+          createdAt: challenge.updatedAt || challenge.createdAt,
+          meta: {
+            challengeId: challenge.ChallengeID,
+          },
+        });
+      } else if (isUpdated) {
+        const goalLabel = challenge.targetPercentage ? ` (Goal: ${challenge.targetPercentage}%)` : '';
+        notifications.push({
+          id: `challenge-updated-${challenge.ChallengeID}-${updatedMs}`,
+          type: 'challenge_updated',
+          groupId: challenge.groupId,
+          groupName,
+          title: `Challenge updated in ${groupName}`,
+          description: `"${challenge.name}" was updated in ${groupName}${goalLabel}.`,
+          href: `/protected/groups/${challenge.groupId}/challenges?challengeId=${challenge.ChallengeID}`,
+          createdAt: challenge.updatedAt,
+          meta: {
+            challengeId: challenge.ChallengeID,
+          },
+        });
+      } else {
+        const creatorName =
+          challenge.createdById === userId
+            ? 'You'
+            : challenge.createdBy?.username || 'A member';
+        notifications.push({
+          id: `challenge-${challenge.ChallengeID}`,
+          type: 'challenge_created',
+          groupId: challenge.groupId,
+          groupName,
+          title: `New challenge in ${groupName}`,
+          description: `${creatorName} created "${challenge.name}".`,
+          href: `/protected/groups/${challenge.groupId}/challenges?challengeId=${challenge.ChallengeID}`,
+          createdAt: challenge.createdAt,
+          meta: {
+            challengeId: challenge.ChallengeID,
+          },
+        });
+      }
     }
 
     for (const c of recentConsumptions) {
@@ -362,7 +400,12 @@ router.get('/', async (req, res) => {
       menuProposals: notifications.filter((n) => n.type === 'menu_proposal').length,
       invitations: notifications.filter((n) => n.type === 'group_invitation').length,
       badges: notifications.filter((n) => n.type === 'badge_unlocked').length,
-      challenges: notifications.filter((n) => n.type === 'challenge_created').length,
+      challenges: notifications.filter(
+        (n) =>
+          n.type === 'challenge_created' ||
+          n.type === 'challenge_updated' ||
+          n.type === 'challenge_deleted',
+      ).length,
       consumptions: notifications.filter((n) => n.type === 'consumption_logged').length,
       meals: notifications.filter((n) => n.type === 'meal_created').length,
       foods: notifications.filter((n) => n.type === 'food_created').length,

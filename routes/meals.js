@@ -75,7 +75,7 @@ router.get('/:id', async (req, res) => {
 router.post('/', async (req, res) => {
     try {
         
-        const { name, description, profileId, foodIds, mealFoods } = req.body;
+        const { name, description, profileId, foodIds, mealFoods, svgLink } = req.body;
         
         
         // Support both new format (mealFoods with quantities) and old format (foodIds)
@@ -99,7 +99,7 @@ router.post('/', async (req, res) => {
             }
         }
 
-        const meal = await mealsLib.createMeal(name.trim(), description, profileId, mealData);
+        const meal = await mealsLib.createMeal(name.trim(), description, profileId, mealData, svgLink);
         
         // Award badge for creating a meal
         try {

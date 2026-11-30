@@ -168,10 +168,16 @@ const meals = express.Router();
 const mealBody = {
   name: str({ min: 1, max: 120 }),
   description: str({ max: 500 }),
+  svgLink: str({ max: 60000 }),
 };
 meals.get('/recommended/:profileId', requireSelfParam('profileId'));
-meals.post('/', bindBody('profileId'), validateBody({ ...mealBody, name: str({ min: 1, max: 120, required: true }) }));
-meals.put('/:id', requireResourceOwner('meal'), validateBody(mealBody));
+meals.post(
+  '/',
+  bindBody('profileId'),
+  validateBody({ ...mealBody, name: str({ min: 1, max: 120, required: true }) }),
+  rejectUnsafeUrl('svgLink')
+);
+meals.put('/:id', requireResourceOwner('meal'), validateBody(mealBody), rejectUnsafeUrl('svgLink'));
 meals.delete('/:id', requireResourceOwner('meal'));
 
 /** Reject client attempts to set or overwrite server-managed audit timestamps (e.g. createdAt). */
